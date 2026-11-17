@@ -512,6 +512,7 @@ button.ch-row.on{background:color-mix(in srgb,var(--accent) 16%,transparent)}
 .ch-row .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ch-row.fr .ch-ib{opacity:0}.ch-row.fr:hover .ch-ib,.ch-row.fr .ch-ib:focus-visible{opacity:1}
 .ch-none{padding:8px 14px;color:var(--fg2);font-size:13px}
+.ch-comp.sys{opacity:.5;cursor:pointer}.ch-comp.sys>*{pointer-events:none}.ch-comp.sys textarea{background:var(--line)}
 .ch-add,.ch-comp{display:flex;gap:10px;align-items:center;padding:0 14px;border-top:1px solid var(--line);height:68px;box-sizing:border-box;flex:none}
 .ch-add input,.ch-comp textarea{flex:1;min-width:0;height:42px;box-sizing:border-box;margin:0;padding:10px 12px;font-size:14px;line-height:20px}
 .ch-add .kbtn,.ch-comp .kbtn{height:42px;min-width:42px;padding:0 14px;display:inline-flex;align-items:center;justify-content:center;flex:none}
@@ -8445,6 +8446,14 @@ function renderChat(){
   const ms=v.querySelector('.ch-ms');if(!ms._on){ms._on=1;ms.addEventListener('scroll',()=>{if(ms.scrollTop<40&&CH.cur)chOlder(CH.cur);});}
   chatPaint();chatSchedule(CH.cur&&!chC(CH.cur).loaded?0:400);
 }
+/* the system chat can't be written in: the box stays but is grayed out, hovering points to Suggestions (a click opens them) */
+function chSysComp(f,sys){
+  if(!f||f.classList.contains('sys')===sys)return;
+  f.classList.toggle('sys',sys);
+  const t=f.querySelector('textarea');
+  if(sys){f.title='You can\'t chat with the system. Send a suggestion instead.';f.setAttribute('data-act-sugg','');t.placeholder='Chatting with the system is off';t.tabIndex=-1;t.blur();}
+  else{f.removeAttribute('title');f.removeAttribute('data-act-sugg');t.placeholder='Message';t.removeAttribute('tabindex');}
+}
 function chatPaint(){
   chatBadge();
   const v=document.getElementById('v-chat'),p=v&&v.querySelector('.chp');if(!p||state.view!=='chat')return;
@@ -8467,7 +8476,7 @@ function chatPaint(){
   const on=!!CH.cur;
   p.querySelectorAll('.ch-mh,.ch-ms,.ch-comp').forEach(e=>e.hidden=!on);p.querySelector('.ch-empty').hidden=on;
   /* the inbox is read only */
-  if(on&&CH.cur==='inbox')p.querySelector('.ch-comp').hidden=true;
+  chSysComp(p.querySelector('.ch-comp'),on&&CH.cur==='inbox');
   if(!on)return;
   const id=CH.cur,c=chC(id),grp=id.startsWith('g'),info=c.info;
   const hd=`<button class="ch-ib ch-bk" data-ch="back" aria-label="Back" title="Back">${CH_I.back}</button>${chAvId(id,grp?'':chOther(id),grp)}
