@@ -365,7 +365,10 @@ input[type=color]::-webkit-color-swatch{border:none}
 .undo-toast .kbtn:hover{background:var(--accent);color:var(--accent-fg)}
 html.faq-open,html.faq-open body,html.faq-open .wrap{overflow:hidden!important;overscroll-behavior:none}
 .faq-box{overscroll-behavior:contain;width:620px;max-height:calc(100vh - 40px);overflow-y:auto}
-.faq-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.faq-top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+/* the title shares a line with the close button: its margin moves to the row, and its bottom padding (the button's 4 px ledge minus its 2 px top border) puts the text on the middle of the button's light face, where the X sits */
+.qbox .faq-top .qhd{margin-bottom:0;padding-bottom:2px}
+.faq-top{margin-bottom:12px}
 .faq-x{font-size:18px;line-height:1;padding:4px 10px}
 .faq-q{padding:12px 0;border-top:1px solid var(--line)}
 .faq-q h4{margin:0 0 6px;font-size:15px;font-weight:800}
@@ -394,8 +397,8 @@ section.view{display:none}
 .rl-box.admin .tg{color:var(--danger)}
 .rl-box.mod{background:color-mix(in srgb,var(--green) 18%,var(--panel));border-color:var(--green)}
 .rl-box.mod .tg{color:var(--green)}
-.rl-box button{appearance:none;border:0;background:none;color:var(--fg2);cursor:pointer;font-size:16px;line-height:1;padding:2px 4px}
-.rl-box button:hover{color:var(--fg)}
+.rl-box button:not(.kbtn){appearance:none;border:0;background:none;color:var(--fg2);cursor:pointer;font-size:16px;line-height:1;padding:2px 4px}
+.rl-box button:not(.kbtn):hover{color:var(--fg)}
 .rl-add{display:flex;gap:8px;margin-top:12px}.rl-add input{flex:1;min-width:0}
 .rl-msg{font-size:12.5px;color:var(--danger);margin-top:6px;min-height:1em}
 .rl-sys{display:flex;flex-direction:column;gap:8px}
@@ -661,13 +664,14 @@ mark.sx-flag{background:color-mix(in srgb, var(--danger) 30%, transparent);color
 /* resource editor */
 #resed[hidden]{display:none}
 .re-ov{align-items:flex-start;overflow-y:auto}
-.re-box{--rin:18px;width:760px;display:flex;flex-direction:column;gap:12px;margin:4vh 0}
+.re-box{--rin:18px;--rgap:12px;width:760px;display:flex;flex-direction:column;gap:var(--rgap);margin:4vh 0}
 .re-top,.re-ctl{padding-left:var(--rin)}
 /* the editor's close button stays in view while the editor scrolls */
-.re-box>.re-x{position:sticky;top:8px;align-self:flex-end;margin-bottom:-47px;z-index:5}
+.re-box>.re-x{position:sticky;top:8px;align-self:flex-end;margin-bottom:calc(-44px - var(--rgap));z-index:5}
 .re-top{padding-right:52px}
 .re-box input[type=text]{padding-left:var(--rin);padding-right:var(--rin)}
-.re-top{display:flex;align-items:baseline;gap:12px;min-width:0}
+.re-top{display:flex;align-items:center;min-height:44px;min-width:0}
+.re-tt{display:flex;align-items:baseline;gap:12px;min-width:0;padding-bottom:2px}
 .re-box .qhd{margin:0;flex:none}
 .re-cls{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--fg2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .re-fld{position:relative;background:var(--input)}
@@ -4099,14 +4103,123 @@ const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 /* the backend: Lectern's Apps Script web app. Every call is one fetch POST of {fn,args} sent as text/plain (so the browser
    needs no CORS preflight); the answer is {ok:true,result} or {ok:false,error}. API_DOWN: the backend answered that it
    isn't set up yet, or couldn't be reached at all when the page started */
+/* the relay ladder (shared with Stonks, Krousewords, Jamborine and Scrapyard: their ladder.js) */
+const relaySend=(()=>{
+/* The relay ladder: other roads to this site's backend for networks that block it (FCPS blocks script.google.com, workers.dev,
+ * vercel.app and netlify.app). The page calls its backend directly first. When that fails (a network error, or a filter's block
+ * page instead of JSON), the same request goes through these rungs in order, starting with the last one that worked; after one
+ * such failure the page uses the ladder first for 12 hours (falling back to the direct call if every rung fails).
+ * The relays (saxon-planner/planner/relay and formrelay) forward only to their own list of web apps; `kind` names this site's.
+ *
+ *   1. Google Translate's proxy (translate.goog) in front of the Vercel and Netlify relays: GET only, so the request rides in
+ *      the address (base64url, up to about 12 KB) and the answer comes back on a Firebase RTDB channel.
+ *   2. The Forms relay: the request goes in as a Google Form answer (docs.google.com), the answer comes back on the channel.
+ *   3. The relays' own addresses, as plain POSTs.
+ *
+ * A channel is /r/<32 random hex>, made by this page for one call; replies come in chunks (p0, p1, ...).
+ */
+const S = 'https:' + '/' + '/';
+const FDB = S + 'saxonplanner-default-rtdb.firebaseio.com';
+const TG = ['reedbank--eta-vercel-app', 'kelpbed-netlify-app'];
+const FORM = { u: S + 'docs.google.com/forms/d/e/1FAIpQLScnxyKZFnSGrgAjRUihgrTkSAfCHVEMdd5PoK6Wz_CFeSPm_g/formResponse', e: '1951068254' };
+const HTTP = [S + 'reedbank-eta.vercel.app', S + 'kelpbed.netlify.app', S + 'tidepool.ambicant.workers.dev'];
+const RUNGS = TG.map((h) => '@tg:' + h).concat(['@form']).concat(HTTP);
+const KEY = 'relay-ladder';
+const F = (...a) => globalThis.fetch(...a);
+let sticky = false, pref = 0;
+try {
+  const saved = (localStorage.getItem(KEY) || '').split('|');
+  sticky = Date.now() - (+saved[0] || 0) < 432e5;
+  pref = Math.max(0, Math.min(+saved[1] || 0, RUNGS.length - 1));
+} catch (e) { /* storage blocked: no memory between pages */ }
+
+/* a relay's own failure is {"ok":false,"error":"relay"} (or "bad"); anything else that is a JSON object is the backend's answer */
+function reply(o) {
+  if (!o || typeof o !== 'object' || (o.ok === false && (o.error === 'relay' || o.error === 'bad'))) throw new Error('no reply');
+  return o;
+}
+
+function channel(submit, ms) {
+  return new Promise((resolve, reject) => {
+    const b = new Uint8Array(16); crypto.getRandomValues(b);
+    const c = Array.prototype.map.call(b, (x) => ('0' + x.toString(16)).slice(-2)).join('');
+    const parts = {}; let done = false, es = null;
+    const timer = setTimeout(() => end(reject, new Error('channel timeout')), ms);
+    function end(f, v) { if (done) return; done = true; clearTimeout(timer); try { es.close(); } catch (e) { /* closed */ } f(v); }
+    function take(path, d) {
+      if (!d) return;
+      if (path === '/') { for (const q in d) parts[q] = d[q]; } else parts[path.slice(1)] = d;
+      let n = 0, have = 0;
+      for (const k in parts) if (parts[k] && typeof parts[k].d === 'string') { have += 1; n = parts[k].n; }
+      if (!n || have < n) return;
+      let text = '';
+      for (let i = 0; i < n; i += 1) { if (!parts['p' + i]) return; text += parts['p' + i].d; }
+      try { end(resolve, reply(JSON.parse(text))); } catch (e) { end(reject, e); }
+    }
+    function on(event) { try { const m = JSON.parse(event.data); if (m) take(m.path, m.data); } catch (e) { /* keep-alive */ } }
+    try { es = new EventSource(FDB + '/r/' + c + '.json'); } catch (e) { end(reject, e); return; }
+    es.addEventListener('put', on);
+    es.addEventListener('patch', on);
+    Promise.resolve().then(() => submit(c)).catch((e) => end(reject, e));
+  });
+}
+
+function viaTranslate(kind, body, host) {
+  let b64 = '';
+  try { b64 = btoa(unescape(encodeURIComponent(body))).replace(/\+/g, '-').replace(/[/]/g, '_').replace(/=+$/, ''); } catch (e) { return Promise.reject(e); }
+  if (b64.length > 12000) return Promise.reject(new Error('too big for translate'));
+  return channel((c) => F(S + host + '.translate.goog/q?c=' + c + '&t=' + kind + '&b=' + b64 + '&_x_tr_sl=auto&_x_tr_tl=en', { mode: 'no-cors', credentials: 'omit' }), 20000);
+}
+
+function viaForm(kind, body) {
+  return channel((c) => F(FORM.u, { method: 'POST', mode: 'no-cors', body: new URLSearchParams([['entry.' + FORM.e, JSON.stringify({ c, k: kind, b: body })]]) }), 60000);
+}
+
+function viaRelay(kind, body, base) {
+  return F(base + '/' + kind, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body })
+    .then((r) => r.json()).then(reply);
+}
+
+const rungType = (r) => (r === '@form' ? 'form' : r.slice(0, 4) === '@tg:' ? 'tg' : 'http');
+function ladder(kind, body, only) {
+  const order = RUNGS.slice(pref).concat(RUNGS.slice(0, pref)).filter((r) => !only || only.includes(rungType(r))); let i = 0;
+  function next(err) {
+    if (i >= order.length) return Promise.reject(err || new Error('The server could not be reached.'));
+    const rung = order[i++];
+    const attempt = rung === '@form' ? viaForm(kind, body)
+      : rung.slice(0, 4) === '@tg:' ? viaTranslate(kind, body, rung.slice(4))
+        : viaRelay(kind, body, rung);
+    return attempt.then((o) => {
+      pref = RUNGS.indexOf(rung); sticky = true;
+      try { localStorage.setItem(KEY, Date.now() + '|' + pref); } catch (e) { /* storage blocked */ }
+      return o;
+    }, next);
+  }
+  return next();
+}
+
+/* kind: this site's letter on the relays; body: the exact text the page would POST to its backend; direct(): the page's own
+   call, resolving to the parsed JSON answer (rejecting on a network error or a non-JSON answer). Resolves to the answer. */
+function relaySend(kind, body, direct) {
+  if (sticky) return ladder(kind, body).catch(() => direct());
+  return Promise.resolve().then(direct).catch(() => ladder(kind, body));
+}
+
+/* only the ladder (no direct call), limited to some kinds of rung: 'tg' (translate.goog), 'form', 'http' (the relays' own addresses) */
+const viaLadder = (kind, body, only) => ladder(kind, body, only);
+
+return relaySend;
+})();
 const API_URL='https:'+SLASH2+'script.google.com/macros/s/AKfycbxxlprWa7By16BcRM8eCW6vLskmbDGWlTbkg0FwIio5cOg93KyJoHu2J17i4iM6-PD0/exec';
 let API_DOWN=false;
+/* a network that blocks script.google.com (school): the same call goes through the relay ladder (relay kind 'l') */
 function rpc(fn,...args){
-  return fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({fn,args}),credentials:'omit',cache:'no-store'})
+  const body=JSON.stringify({fn,args});
+  const direct=()=>fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body,credentials:'omit',cache:'no-store'})
+    .then(r=>r.text()).then(t=>{let o=null;try{o=JSON.parse(t);}catch(_){}if(!o||typeof o!=='object')throw new Error('conn');return o;});
+  return relaySend('l',body,direct)
     .catch(()=>{throw new Error('conn');})
-    .then(r=>r.text()).then(t=>{
-      let o=null;try{o=JSON.parse(t);}catch(_){}
-      if(!o||typeof o!=='object')throw new Error('conn');
+    .then(o=>{
       if(o.ok){API_DOWN=false;return o.result;}
       if(o.error==='setup')API_DOWN=true;
       throw new Error(String(o.error||'conn'));
@@ -5204,7 +5317,7 @@ function closeResEditor(){RE=null;const ov=document.getElementById('resed');if(o
 function reShell(){
   const ov=document.getElementById('resed');
   ov.innerHTML=`<div class="qbox re-box"><button class="hbtn res-x re-x" data-re="cancel" title="Close">×</button>
-    <div class="re-top"><span class="qhd">${RE.id?'Edit resource':'New resource'}</span><span class="re-cls">${esc((k=>k?cname(k):RE.courseName)(RE.author?courseById(RE.course):SX.matchCourse(RE.courseName||'',COURSES)))}</span></div>
+    <div class="re-top"><span class="re-tt"><span class="qhd">${RE.id?'Edit resource':'New resource'}</span><span class="re-cls">${esc((k=>k?cname(k):RE.courseName)(RE.author?courseById(RE.course):SX.matchCourse(RE.courseName||'',COURSES)))}</span></span></div>
     ${RE.id?'':`<div class="hgroup re-types"><button class="hbtn ${RE.type==='doc'?'on':''}" data-re="type" data-t="doc">Document</button>
       <button class="hbtn ${RE.type==='link'?'on':''}" data-re="type" data-t="link">Link</button></div>`}
     <div class="re-fld"><div class="re-bd" id="re-title-bd"></div><input type="text" id="re-title" placeholder="Title" maxlength="120" autocomplete="off"></div>
@@ -8365,11 +8478,14 @@ async function chatPoll(){
   try{
     const id=onPage?CH.cur:null,c=id&&chC(id);
     const r=await chatApi('sync',id?{id,since:c.loaded?c.last:0}:{});
-    if(r&&r.state){CH.state=r.state;
+    if(r&&r.state){CH.fails=0;CH.state=r.state;
       if(id&&r.open){if(r.open.error==='noconv')chCloseTab(id);else if(r.open.messages)chMerge(id,r.open,!c.loaded);}
       chatPaint();}
-  }catch(e){}
-  CH.inflight=false;chatSchedule(next);
+  }catch(e){CH.fails=(CH.fails||0)+1;}
+  CH.inflight=false;
+  /* a check that failed or timed out waits longer each time (4 s, 8 s, 16 s ... up to 2 minutes, a little random so
+     many pages don't return together): retrying fast while the server struggles makes it worse */
+  chatSchedule(CH.fails?Math.max(Math.min(120000,4000*Math.pow(2,CH.fails-1))*(0.75+Math.random()*0.5),next):next);
 }
 /* merge server messages into a conversation (a first load replaces, later ones append; sent ones already shown are matched) */
 function chMerge(id,r,first){
@@ -8887,10 +9003,11 @@ const guestReply=r=>{if(r&&typeof r==='object'&&r.used){newGuestId();return '';}
    latest copy, sent in order. Leaving the game or the page sends what is waiting at once, and a load gets it too */
 const gmSaveQ=new Map(),gmSent=new Map();let gmSaveT=0,gmSaveRun=Promise.resolve();
 /* every 8 s at most, a copy already saved is not sent again, and a save the server is too busy for waits for the next round */
-function gameSaveSoon(id,data){if(gmSent.get(id)===data&&!gmSaveQ.has(id))return;gmSaveQ.set(id,data);if(!gmSaveT)gmSaveT=setTimeout(gameSaveFlush,8000);}
+/* each save is a spreadsheet write of the whole copy under the one script lock, so a big save waits longer: 8 s up to 8 KB, then 0.3 ms per character (45 s at the 150 KB limit) */
+function gameSaveSoon(id,data){if(gmSent.get(id)===data&&!gmSaveQ.has(id))return;gmSaveQ.set(id,data);if(!gmSaveT)gmSaveT=setTimeout(gameSaveFlush,Math.min(45000,Math.max(8000,String(data).length*0.3)));}
 function gameSaveFlush(){clearTimeout(gmSaveT);gmSaveT=0;if(!gmSaveQ.size)return gmSaveRun;const q=[...gmSaveQ];gmSaveQ.clear();
   return gmSaveRun=gmSaveRun.then(()=>Promise.all(q.map(([id,d])=>gameSave(id,d).then(()=>{gmSent.set(id,d);}).catch(err=>{
-    if(err&&err.busy){if(!gmSaveQ.has(id))gmSaveQ.set(id,d);if(!gmSaveT)gmSaveT=setTimeout(gameSaveFlush,8000);}
+    if(err&&err.busy){if(!gmSaveQ.has(id))gmSaveQ.set(id,d);if(!gmSaveT)gmSaveT=setTimeout(gameSaveFlush,20000+Math.random()*10000);}
     else console.warn('game save failed',err);}))));}
 addEventListener('pagehide',gameSaveFlush);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)gameSaveFlush();});
@@ -9325,7 +9442,10 @@ function roomServerPoll(s){
     if(!r.ok){if(r.error==='noroom'||r.error==='badtoken')s.err=r.error;s.lw=false;return r;}
     s.err='';const x=r.result;
     s.lw=x.lw===1;
-    setTimeout(()=>{if(!s.closed&&!s.inflight&&s.lw&&!document.hidden&&!roomDirect(s))roomServerPoll(s);},0);
+    /* every long poll holds one of Apps Script's few simultaneous runs for its whole wait, so a room where nothing has
+       happened for three polls in a row leaves a short gap (up to 2.5 s) before the next; any event ends the gap */
+    s.idle=(x.events&&x.events.length)||('state' in x)?0:(s.idle||0)+1;
+    setTimeout(()=>{if(!s.closed&&!s.inflight&&s.lw&&!document.hidden&&!roomDirect(s))roomServerPoll(s);},Math.min(2500,Math.max(0,s.idle-3)*500));
     const pk0=roomPk(s);
     s.since=x.seq;s.players=x.players||[];s.host=!!x.host;if(x.me)s.me=x.me;
     if(roomPk(s)!==pk0)roomWake(s);
